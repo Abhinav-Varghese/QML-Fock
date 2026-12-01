@@ -1,0 +1,49 @@
+#!/bin/bash
+#PBS -N q_circ_grid
+#PBS -l walltime=03:00:00
+#PBS -l select=1:ncpus=4:mem=64gb
+#PBS -j oe
+#PBS -J 0-11
+
+# 1. Define distinct options per parameter
+LAYERS=(6)             
+TOPOLOGIES=("ring" "ladder" "all-to-all") 
+CUTOFFS=(6)              
+
+
+# 2. Automatically map $PBS_ARRAY_INDEX using dynamic array lengths (${#ARRAY[@]})
+idx=$PBS_ARRAY_INDEX
+
+nC=${#CUTOFFS[@]}      # 1
+C=${CUTOFFS[$(( idx % nC ))]}
+idx=$(( idx / nC ))
+
+nT=${#TOPOLOGIES[@]}   # 3
+T=${TOPOLOGIES[$(( idx % nT ))]}
+idx=$(( idx / nT ))
+
+nL=${#LAYERS[@]}       # 1
+L=${LAYERS[$(( idx % nL ))]}
+
+# 3. Environment & execution
+eval $($LMOD_CMD bash load Python/3.11.5-GCCcore-13.2.0)
+cd $PBS_O_WORKDIR
+export TF_CPP_MIN_LOG_LEVEL=3
+
+echo "Job $PBS_ARRAY_INDEX -> layers=$L, topology=$T, cutoff=$C"
+
+/rds/general/user/av523/home/venvs/quantum/bin/python fockBackend/q_circuit.py \
+    --dataset_path /rds/general/user/av523/home/projects/myproject/data/QMLoutputs/TTBar_+ZJetsToNuNU_flat_merged.h5 \
+    --n_wires 6 \
+    --num_layers $L \
+    --circ_seq bdrs \
+    --topology $T \
+    --readout all \
+    --cutoff_dim $C \
+    --train_samples 1000 \
+    --val_samples 400 \
+    --test_samples 400 \
+    --d_mult 1.0 \
+    --s_mult 1.0 \
+    --epochs 15 \
+    --batch_size 32

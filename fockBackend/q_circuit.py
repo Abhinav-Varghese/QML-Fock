@@ -13,6 +13,7 @@ from data_loader import TTBarZJetsData
 import strawberryfields as sf
 from strawberryfields.ops import Dgate, Sgate, Rgate, BSgate
 import tensorflow as tf
+import csv
 tf.get_logger().setLevel("ERROR")
 
 
@@ -47,6 +48,10 @@ def parse_terminal_args():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--save_dir", type=str, default="results",
                         help="Directory to save metrics, weights, and ROC plots")
+    parser.add_argument("--patience", type=int, default=5,
+                        help="Epochs to wait for val_auc improvement before stopping")
+    parser.add_argument("--min_delta", type=float, default=1e-4,
+                        help="Minimum val_auc increase to qualify as an improvement")
     
     # Dataset & Qumode Scaling Hyperparameters
     parser.add_argument("--dataset_path", type=str,
@@ -100,7 +105,6 @@ def load_dataset(config):
     x_train, y_train, x_val, y_val, x_test, y_test = data_handler.createSupervisedDatasets(rng)
     data_handler.free_raw_data()
     return (x_train, y_train), (x_val, y_val), (x_test, y_test)
-    return (x_all[:n_train], y_all[:n_train]), (x_all[n_train:], y_all[n_train:])
 
 
 # ==============================================================================
@@ -427,10 +431,11 @@ if __name__ == "__main__":
     optimizer = tf.keras.optimizers.Adam(learning_rate=config["lr"])
     loss_fn = tf.keras.losses.BinaryCrossentropy(from_logits=True)
 
-    # 3. Training Loop with Best-Checkpoint Tracking
+    # 3. Training Loop with Best-Checkpoint Tracking & Early Stopping
     history = {"train_loss": [], "val_loss": [], "val_auc": []}
     best_val_auc = -1.0
     best_snapshot = None
+    wait = 0
 
     for epoch in range(1, config["epochs"] + 1):
         t0 = time.time()
@@ -453,19 +458,28 @@ if __name__ == "__main__":
         history["val_loss"].append(val_loss)
         history["val_auc"].append(val_auc)
 
-        # Save best weights in memory so final evaluation uses the peak checkpoint
-        if val_auc > best_val_auc:
-            best_val_auc = val_auc
-            best_snapshot = (
-                {k: v.numpy().copy() for k, v in params.items()},
-                readout_layer.get_weights() if readout_layer is not None else None
-            )
-
         elapsed = time.time() - t0
         print(
             f"Epoch {epoch:02d}/{config['epochs']:02d} [{elapsed:.1f}s] | "
             f"Train Loss: {train_loss:.4f} | Val Loss: {val_loss:.4f} | Val AUC: {val_auc:.4f}"
         )
+
+        # Save best weights in memory & check early stopping
+        if val_auc > best_val_auc + config["min_delta"]:
+            best_val_auc = val_auc
+            wait = 0
+            best_snapshot = (
+                {k: v.numpy().copy() for k, v in params.items()},
+                [w.copy() for w in readout_layer.get_weights()] if readout_layer is not None else None
+            )
+        else:
+            wait += 1
+            if wait >= config["patience"]:
+                print(
+                    f"Early stopping triggered at epoch {epoch:02d} "
+                    f"(no val_auc improvement > {config['min_delta']} for {config['patience']} epochs)."
+                )
+                break
 
     # 4. Restore Best Checkpoint & Run Final Metrics/ROC Generation
     if best_snapshot is not None:
