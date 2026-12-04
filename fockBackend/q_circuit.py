@@ -42,7 +42,7 @@ def parse_terminal_args():
     # Training & Simulator Hyperparameters
     parser.add_argument("--epochs", type=int, default=15)
     parser.add_argument("--batch_size", type=int, default=32)
-    parser.add_argument("--lr", type=float, default=0.01, help="Adam learning rate")
+    parser.add_argument("--lr", type=float, default=0.001, help="Adam learning rate")
     parser.add_argument("--cutoff_dim", type=int, default=4,
                         help="Fock space photon cutoff dimension")
     parser.add_argument("--seed", type=int, default=42)
@@ -84,7 +84,7 @@ def get_bs_pairs(n_wires, topology):
 
 
 # ==============================================================================
-# 2. DATA LOADING (REPLACE WITH YOUR ACTUAL PHYSICS DATASET)
+# 2. DATA LOADING
 # ==============================================================================
 
 def load_dataset(config):
@@ -122,9 +122,14 @@ def initialize_model(config):
     shape_pairs = (l, len(bs_pairs))
 
     # Static Polar Encoding Weights
-    params["enc_d_pt"] = tf.Variable(tf.random.normal(shape_single, stddev=0.1), name="enc_d_pt")
+    # params["enc_d_pt"] = tf.Variable(tf.random.normal(shape_single, stddev=0.1), name="enc_d_pt")
+    # params["enc_d_eta"] = tf.Variable(tf.random.normal(shape_single, stddev=0.1), name="enc_d_eta")
+    # params["enc_s_mag"] = tf.Variable(tf.random.normal(shape_single, stddev=0.1), name="enc_s_mag")
+    # params["enc_s_phi"] = tf.Variable(tf.random.normal(shape_single, stddev=0.1), name="enc_s_phi")
+    # In initialize_model(config):
+    params["enc_d_pt"]  = tf.Variable(tf.random.normal(shape_single, stddev=0.005), name="enc_d_pt")
     params["enc_d_eta"] = tf.Variable(tf.random.normal(shape_single, stddev=0.1), name="enc_d_eta")
-    params["enc_s_mag"] = tf.Variable(tf.random.normal(shape_single, stddev=0.1), name="enc_s_mag")
+    params["enc_s_mag"] = tf.Variable(tf.random.normal(shape_single, stddev=0.05), name="enc_s_mag")
     params["enc_s_phi"] = tf.Variable(tf.random.normal(shape_single, stddev=0.1), name="enc_s_phi")
 
     # Dynamic Variational Weights
@@ -200,63 +205,194 @@ def extract_homodyne_logits(state, config, readout_layer):
         return readout_layer(quantum_features)
 
 
-def forward_pass(x_batch, config, params, readout_layer):
-    """Builds and runs one batched forward pass of the quantum circuit."""
-    current_bs = int(x_batch.shape[0])
-    eng = sf.Engine(
-        "tf",
-        backend_options={
-            "cutoff_dim": config["cutoff_dim"],
-            "batch_size": current_bs
-        }
-    )
+# def forward_pass(x_batch, config, params, readout_layer):
+#     """Builds and runs one batched forward pass of the quantum circuit."""
+#     current_bs = int(x_batch.shape[0])
+#     eng = sf.Engine(
+#         "tf",
+#         backend_options={
+#             "cutoff_dim": config["cutoff_dim"],
+#             "batch_size": current_bs
+#         }
+#     )
 
-    prog = sf.Program(config["n_wires"])
-    with prog.context:
-        for layer in range(config["num_layers"]):
-            static_polar_encoding(x_batch, config["n_wires"], params, layer)
-            dynamic_variational_layer(
-                config["n_wires"], params,
-                config["circ_seq"], config["topology"], layer
-            )
+#     prog = sf.Program(config["n_wires"])
+#     with prog.context:
+#         for layer in range(config["num_layers"]):
+#             static_polar_encoding(x_batch, config["n_wires"], params, layer)
+#             dynamic_variational_layer(
+#                 config["n_wires"], params,
+#                 config["circ_seq"], config["topology"], layer
+#             )
 
-    result = eng.run(prog)
-    return extract_homodyne_logits(result.state, config, readout_layer)
+#     result = eng.run(prog)
+#     return extract_homodyne_logits(result.state, config, readout_layer)
 
 
 # ==============================================================================
 # 5. TRAINING STEP, INFERENCE & EVALUATION METRICS
 # ==============================================================================
 
-def train_step(x_batch, y_batch, config, params, readout_layer, optimizer, loss_fn):
-    """Executes one gradient descent update step on a batch."""
-    with tf.GradientTape() as tape:
-        logits = forward_pass(x_batch, config, params, readout_layer)
-        loss = loss_fn(y_batch, logits)
+# def train_step(x_batch, y_batch, config, params, readout_layer, optimizer, loss_fn):
+#     """Executes one gradient descent update step on a batch."""
+#     with tf.GradientTape() as tape:
+#         logits = forward_pass(x_batch, config, params, readout_layer)
+#         loss = loss_fn(y_batch, logits)
+
+#     trainable_vars = list(params.values())
+#     if readout_layer is not None:
+#         trainable_vars += readout_layer.trainable_variables
+
+#     gradients = tape.gradient(loss, trainable_vars)
+#     optimizer.apply_gradients(zip(gradients, trainable_vars))
+#     return loss
+
+
+# def predict_logits(x_data, config, params, readout_layer):
+#     """Runs pure forward inference across a dataset without gradient overhead."""
+#     num_samples = x_data.shape[0]
+#     batch_size = config["batch_size"]
+#     all_logits = []
+
+#     for start_idx in range(0, num_samples, batch_size):
+#         x_batch = x_data[start_idx : start_idx + batch_size]
+#         logits = forward_pass(x_batch, config, params, readout_layer)
+#         all_logits.append(logits.numpy())
+
+#     return np.concatenate(all_logits, axis=0)
+
+# def build_compiled_steps(config, params, readout_layer, optimizer, loss_fn):
+#     """Creates a single persistent sf.Engine and compiled TF graph functions."""
+#     eng = sf.Engine(
+#         "tf",
+#         backend_options={
+#             "cutoff_dim": config["cutoff_dim"],
+#             "batch_size": config["batch_size"],
+#         },
+#     )
+
+#     trainable_vars = list(params.values())
+#     if readout_layer is not None:
+#         trainable_vars += readout_layer.trainable_variables
+
+#     def _run_circuit(x_batch):
+#         prog = sf.Program(config["n_wires"])
+#         with prog.context:
+#             for layer in range(config["num_layers"]):
+#                 static_polar_encoding(x_batch, config["n_wires"], params, layer)
+#                 dynamic_variational_layer(
+#                     config["n_wires"], params,
+#                     config["circ_seq"], config["topology"], layer
+#                 )
+#         result = eng.run(prog)
+#         return extract_homodyne_logits(result.state, config, readout_layer)
+
+#     @tf.function(autograph=False)
+#     def train_step_fn(x_batch, y_batch):
+#         with tf.GradientTape() as tape:
+#             logits = _run_circuit(x_batch)
+#             loss = loss_fn(y_batch, logits)
+#         gradients = tape.gradient(loss, trainable_vars)
+#         optimizer.apply_gradients(zip(gradients, trainable_vars))
+#         return loss
+
+#     @tf.function(autograph=False)
+#     def infer_batch_fn(x_batch):
+#         return _run_circuit(x_batch)
+
+#     return train_step_fn, infer_batch_fn
+
+def build_compiled_steps(config, params, readout_layer, optimizer, loss_fn):
+    """Uses a single persistent sf.Engine with native TF batched tensor dispatch."""
+    n_wires = config["n_wires"]
+    num_layers = config["num_layers"]
+    circ_seq = config["circ_seq"].lower()
+    topology = config["topology"]
+    bs_pairs = get_bs_pairs(n_wires, topology)
+
+    eng = sf.Engine(
+        "tf",
+        backend_options={
+            "cutoff_dim": config["cutoff_dim"],
+            "batch_size": config["batch_size"],
+        },
+    )
 
     trainable_vars = list(params.values())
     if readout_layer is not None:
         trainable_vars += readout_layer.trainable_variables
 
-    gradients = tape.gradient(loss, trainable_vars)
-    optimizer.apply_gradients(zip(gradients, trainable_vars))
-    return loss
+    def _forward(x_batch):
+        prog = sf.Program(n_wires)
+        with prog.context:
+            for layer in range(num_layers):
+                # Vectorized tensor products across all wires at once
+                d_r   = params["enc_d_pt"][layer] * x_batch[:, :, 1]
+                d_phi = params["enc_d_eta"][layer] * x_batch[:, :, 0]
+                s_r   = tf.broadcast_to(params["enc_s_mag"][layer], [config["batch_size"], n_wires])
+                s_phi = params["enc_s_phi"][layer] * x_batch[:, :, 2]
 
+                for wire in range(n_wires):
+                    Dgate(d_r[:, wire], d_phi[:, wire]) | wire
+                    Sgate(s_r[:, wire], s_phi[:, wire]) | wire
 
-def predict_logits(x_data, config, params, readout_layer):
-    """Runs pure forward inference across a dataset without gradient overhead."""
+                for gate_char in circ_seq:
+                    if gate_char == "b":
+                        for bs_idx, (w1, w2) in enumerate(bs_pairs):
+                            BSgate(params["var_b_theta"][layer, bs_idx],
+                                   params["var_b_phi"][layer, bs_idx]) | (w1, w2)
+                    elif gate_char == "r":
+                        for i in range(n_wires):
+                            Rgate(params["var_r_angle"][layer, i]) | i
+                    elif gate_char == "s":
+                        for i in range(n_wires):
+                            Sgate(params["var_s_mag"][layer, i],
+                                  params["var_s_phi"][layer, i]) | i
+                    elif gate_char == "d":
+                        for i in range(n_wires):
+                            Dgate(params["var_d_mag"][layer, i],
+                                  params["var_d_phi"][layer, i]) | i
+        if eng.run_progs:      # empty until the engine has run once
+            eng.reset()
+        result = eng.run(prog)
+        tf.print("min trace:", tf.reduce_min(tf.math.real(result.state.trace())))
+        return extract_homodyne_logits(result.state, config, readout_layer)
+
+    def train_step_fn(x_batch, y_batch):
+        # Temporarily in train_step_fn on step 0:
+        with tf.GradientTape() as tape:
+            logits = _forward(x_batch)
+            loss = loss_fn(y_batch, logits)
+        gradients = tape.gradient(loss, trainable_vars)
+        optimizer.apply_gradients(zip(gradients, trainable_vars))
+        return loss
+
+    def infer_batch_fn(x_batch):
+        return _forward(x_batch)
+
+    return train_step_fn, infer_batch_fn
+
+def predict_logits(x_data, config, infer_batch_fn):
+    """Runs padded fixed-batch forward inference and trims padding."""
     num_samples = x_data.shape[0]
     batch_size = config["batch_size"]
     all_logits = []
 
     for start_idx in range(0, num_samples, batch_size):
         x_batch = x_data[start_idx : start_idx + batch_size]
-        logits = forward_pass(x_batch, config, params, readout_layer)
-        all_logits.append(logits.numpy())
+        actual_len = x_batch.shape[0]
+
+        # Pad the final partial batch so sf.Engine always sees exact batch_size
+        if actual_len < batch_size:
+            pad_width = ((0, batch_size - actual_len), (0, 0), (0, 0))
+            x_batch = np.pad(x_batch, pad_width, mode="constant")
+
+        logits = infer_batch_fn(tf.convert_to_tensor(x_batch, dtype=tf.float32)).numpy()
+        all_logits.append(logits[:actual_len])
 
     return np.concatenate(all_logits, axis=0)
 
-def evaluate_and_save_results(x_val, y_val, history, config, params, readout_layer):
+def evaluate_and_save_results(x_val, y_val, history, config, params, readout_layer, infer_batch_fn):
     """Computes final metrics and saves plottable CSVs, weights, and config in a run-specific folder."""
     run_id = (
         f"w{config['n_wires']}_l{config['num_layers']}_"
@@ -268,7 +404,7 @@ def evaluate_and_save_results(x_val, y_val, history, config, params, readout_lay
     os.makedirs(run_dir, exist_ok=True)
 
     # 1. Inference & Probabilities
-    logits = predict_logits(x_val, config, params, readout_layer)
+    logits = predict_logits(x_val, config, infer_batch_fn)
     probs = tf.sigmoid(logits).numpy().ravel()
     y_true = np.asarray(y_val).ravel()
 
@@ -408,6 +544,89 @@ def save_sf_circuit_diagram(prog, save_path, title="CV-QML Circuit"):
 # 6. MAIN EXECUTION
 # ==============================================================================
 
+# if __name__ == "__main__":
+#     config = parse_terminal_args()
+
+#     # Reproducibility
+#     np.random.seed(config["seed"])
+#     tf.random.set_seed(config["seed"])
+
+#     print(f"--- Starting HPC Run with Config: {json.dumps(config)} ---")
+
+#     # 1. Load Data & Build Batched Pipeline
+#     (x_train, y_train), (x_val, y_val), (x_test, y_test) = load_dataset(config)
+#     train_ds = (
+#         tf.data.Dataset.from_tensor_slices((x_train, y_train))
+#         .shuffle(buffer_size=len(x_train), seed=config["seed"])
+#         .batch(config["batch_size"], drop_remainder=False)
+#     )
+#     # config = parse_terminal_args()
+#     # draw_circuit(config, save_dir=config["save_dir"])
+#     # 2. Initialize Quantum Model & Optimizer
+#     params, readout_layer = initialize_model(config)
+#     optimizer = tf.keras.optimizers.Adam(learning_rate=config["lr"])
+#     loss_fn = tf.keras.losses.BinaryCrossentropy(from_logits=True)
+
+#     # 3. Training Loop with Best-Checkpoint Tracking & Early Stopping
+#     history = {"train_loss": [], "val_loss": [], "val_auc": []}
+#     best_val_auc = -1.0
+#     best_snapshot = None
+#     wait = 0
+
+#     for epoch in range(1, config["epochs"] + 1):
+#         t0 = time.time()
+#         batch_losses = []
+
+#         for x_batch, y_batch in train_ds:
+#             loss = train_step(
+#                 x_batch, y_batch, config, params, readout_layer, optimizer, loss_fn
+#             )
+#             batch_losses.append(float(loss.numpy()))
+
+#         # Quick validation check at the end of each epoch
+#         val_logits = predict_logits(x_val, config, params, readout_layer)
+#         val_loss = float(loss_fn(y_val, val_logits).numpy())
+#         val_probs = tf.sigmoid(val_logits).numpy().ravel()
+#         val_auc = float(roc_auc_score(y_val.ravel(), val_probs))
+#         train_loss = float(np.mean(batch_losses))
+
+#         history["train_loss"].append(train_loss)
+#         history["val_loss"].append(val_loss)
+#         history["val_auc"].append(val_auc)
+
+#         elapsed = time.time() - t0
+#         print(
+#             f"Epoch {epoch:02d}/{config['epochs']:02d} [{elapsed:.1f}s] | "
+#             f"Train Loss: {train_loss:.4f} | Val Loss: {val_loss:.4f} | Val AUC: {val_auc:.4f}"
+#         )
+
+#         # Save best weights in memory & check early stopping
+#         if val_auc > best_val_auc + config["min_delta"]:
+#             best_val_auc = val_auc
+#             wait = 0
+#             best_snapshot = (
+#                 {k: v.numpy().copy() for k, v in params.items()},
+#                 [w.copy() for w in readout_layer.get_weights()] if readout_layer is not None else None
+#             )
+#         else:
+#             wait += 1
+#             if wait >= config["patience"]:
+#                 print(
+#                     f"Early stopping triggered at epoch {epoch:02d} "
+#                     f"(no val_auc improvement > {config['min_delta']} for {config['patience']} epochs)."
+#                 )
+#                 break
+
+#     # 4. Restore Best Checkpoint & Run Final Metrics/ROC Generation
+#     if best_snapshot is not None:
+#         best_q_weights, best_dense_weights = best_snapshot
+#         for k, val in best_q_weights.items():
+#             params[k].assign(val)
+#         if readout_layer is not None and best_dense_weights is not None:
+#             readout_layer.set_weights(best_dense_weights)
+
+#     evaluate_and_save_results(x_test, y_test, history, config, params, readout_layer)
+
 if __name__ == "__main__":
     config = parse_terminal_args()
 
@@ -415,23 +634,31 @@ if __name__ == "__main__":
     np.random.seed(config["seed"])
     tf.random.set_seed(config["seed"])
 
-    print(f"--- Starting HPC Run with Config: {json.dumps(config)} ---")
+    print(f"--- Starting HPC Run with Config: {json.dumps(config)} ---", flush=True)
 
-    # 1. Load Data & Build Batched Pipeline
+    # 1. Load Data & Build Fixed-Size Batched Pipeline
     (x_train, y_train), (x_val, y_val), (x_test, y_test) = load_dataset(config)
+    x_train = x_train.astype(np.float32)
+    x_val   = x_val.astype(np.float32)
+    x_test  = x_test.astype(np.float32)
+    y_train = y_train.reshape(-1, 1).astype(np.float32)
+    y_val   = y_val.reshape(-1, 1).astype(np.float32)
+    y_test  = y_test.reshape(-1, 1).astype(np.float32)
     train_ds = (
         tf.data.Dataset.from_tensor_slices((x_train, y_train))
         .shuffle(buffer_size=len(x_train), seed=config["seed"])
-        .batch(config["batch_size"], drop_remainder=False)
+        .batch(config["batch_size"], drop_remainder=True)  # <-- Must be True for fixed sf.Engine
     )
-    # config = parse_terminal_args()
-    # draw_circuit(config, save_dir=config["save_dir"])
-    # 2. Initialize Quantum Model & Optimizer
+
+    # 2. Initialize Quantum Model, Optimizer & Compiled Graph Functions
     params, readout_layer = initialize_model(config)
     optimizer = tf.keras.optimizers.Adam(learning_rate=config["lr"])
     loss_fn = tf.keras.losses.BinaryCrossentropy(from_logits=True)
+    train_step_fn, infer_batch_fn = build_compiled_steps(
+        config, params, readout_layer, optimizer, loss_fn
+    )
 
-    # 3. Training Loop with Best-Checkpoint Tracking & Early Stopping
+    # 3. Training Loop with Early Stopping
     history = {"train_loss": [], "val_loss": [], "val_auc": []}
     best_val_auc = -1.0
     best_snapshot = None
@@ -442,13 +669,11 @@ if __name__ == "__main__":
         batch_losses = []
 
         for x_batch, y_batch in train_ds:
-            loss = train_step(
-                x_batch, y_batch, config, params, readout_layer, optimizer, loss_fn
-            )
+            loss = train_step_fn(x_batch, y_batch)
             batch_losses.append(float(loss.numpy()))
 
         # Quick validation check at the end of each epoch
-        val_logits = predict_logits(x_val, config, params, readout_layer)
+        val_logits = predict_logits(x_val, config, infer_batch_fn)
         val_loss = float(loss_fn(y_val, val_logits).numpy())
         val_probs = tf.sigmoid(val_logits).numpy().ravel()
         val_auc = float(roc_auc_score(y_val.ravel(), val_probs))
@@ -461,10 +686,10 @@ if __name__ == "__main__":
         elapsed = time.time() - t0
         print(
             f"Epoch {epoch:02d}/{config['epochs']:02d} [{elapsed:.1f}s] | "
-            f"Train Loss: {train_loss:.4f} | Val Loss: {val_loss:.4f} | Val AUC: {val_auc:.4f}"
+            f"Train Loss: {train_loss:.4f} | Val Loss: {val_loss:.4f} | Val AUC: {val_auc:.4f}",
+            flush=True
         )
 
-        # Save best weights in memory & check early stopping
         if val_auc > best_val_auc + config["min_delta"]:
             best_val_auc = val_auc
             wait = 0
@@ -475,10 +700,7 @@ if __name__ == "__main__":
         else:
             wait += 1
             if wait >= config["patience"]:
-                print(
-                    f"Early stopping triggered at epoch {epoch:02d} "
-                    f"(no val_auc improvement > {config['min_delta']} for {config['patience']} epochs)."
-                )
+                print(f"Early stopping triggered at epoch {epoch:02d}.", flush=True)
                 break
 
     # 4. Restore Best Checkpoint & Run Final Metrics/ROC Generation
@@ -489,4 +711,4 @@ if __name__ == "__main__":
         if readout_layer is not None and best_dense_weights is not None:
             readout_layer.set_weights(best_dense_weights)
 
-    evaluate_and_save_results(x_test, y_test, history, config, params, readout_layer)
+    evaluate_and_save_results(x_test, y_test, history, config, params, readout_layer, infer_batch_fn)
