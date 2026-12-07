@@ -1,0 +1,27 @@
+{
+    "run_id": "w4_l6_bdrs_all-to-all_single",
+    "roc_auc": 0.5,
+    "accuracy": 0.5,
+    "bg_rejection_at_50pct_eff": 1000000.0,
+    "config": {
+        "n_wires": 4,
+        "num_layers": 6,
+        "circ_seq": "bdrs",
+        "topology": "all-to-all",
+        "readout": "single",
+        "epochs": 15,
+        "batch_size": 32,
+        "lr": 0.001,
+        "cutoff_dim": 6,
+        "seed": 42,
+        "save_dir": "results",
+        "patience": 5,
+        "min_delta": 0.0001,
+        "dataset_path": "/rds/general/user/av523/home/projects/myproject/data/QMLoutputs/TTBar_+ZJetsToNuNU_flat_merged.h5",
+        "train_samples": 1000,
+        "val_samples": 400,
+        "test_samples": 400,
+        "d_mult": 1.0,
+        "s_mult": 1.0
+    }
+}

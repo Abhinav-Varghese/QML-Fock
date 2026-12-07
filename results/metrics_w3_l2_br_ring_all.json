@@ -1,0 +1,48 @@
+{
+    "run_id": "w3_l2_br_ring_all",
+    "roc_auc": 0.6604249999999999,
+    "accuracy": 0.6175,
+    "bg_rejection_at_50pct_eff": 3.3333333333333335,
+    "history": {
+        "train_loss": [
+            0.6913932133466005,
+            0.6846164893358946,
+            0.6732292398810387,
+            0.6618659999221563,
+            0.6471122279763222
+        ],
+        "val_loss": [
+            0.6868641376495361,
+            0.6753472685813904,
+            0.6639000177383423,
+            0.6521705389022827,
+            0.6391628980636597
+        ],
+        "val_auc": [
+            0.653025,
+            0.64555,
+            0.6510624999999999,
+            0.66065,
+            0.6859999999999999
+        ]
+    },
+    "config": {
+        "n_wires": 3,
+        "num_layers": 2,
+        "circ_seq": "br",
+        "topology": "ring",
+        "readout": "all",
+        "epochs": 5,
+        "batch_size": 32,
+        "lr": 0.01,
+        "cutoff_dim": 4,
+        "seed": 42,
+        "save_dir": "results",
+        "dataset_path": "/rds/general/user/av523/home/projects/myproject/data/QMLoutputs/TTBar_+ZJetsToNuNU_flat_merged.h5",
+        "train_samples": 1000,
+        "val_samples": 400,
+        "test_samples": 400,
+        "d_mult": 1.0,
+        "s_mult": 1.0
+    }
+}

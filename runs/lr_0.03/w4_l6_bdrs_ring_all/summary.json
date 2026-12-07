@@ -1,0 +1,27 @@
+{
+    "run_id": "w4_l6_bdrs_ring_all",
+    "roc_auc": 0.84975,
+    "accuracy": 0.7725,
+    "bg_rejection_at_50pct_eff": 9.090909090909092,
+    "config": {
+        "n_wires": 4,
+        "num_layers": 6,
+        "circ_seq": "bdrs",
+        "topology": "ring",
+        "readout": "all",
+        "epochs": 30,
+        "batch_size": 64,
+        "lr": 0.03,
+        "cutoff_dim": 8,
+        "seed": 42,
+        "save_dir": "runs/lr_0.03",
+        "patience": 30,
+        "min_delta": 0.0001,
+        "dataset_path": "/rds/general/user/av523/home/projects/myproject/data/QMLoutputs/TTBar_+ZJetsToNuNU_flat_merged.h5",
+        "train_samples": 1000,
+        "val_samples": 400,
+        "test_samples": 400,
+        "d_mult": 1.0,
+        "s_mult": 1.0
+    }
+}
