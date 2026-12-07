@@ -124,6 +124,14 @@ def parse_terminal_args():
     parser.add_argument("--s_mult", type=float, default=1.0,
                         help="Squeezing scaling multiplier for eta")
 
+    # Photon-number protection (both off by default)
+    parser.add_argument("--s_max", type=float, default=0.0,
+                        help="Soft limit on every squeezing magnitude: r = s_max*tanh(w/s_max). "
+                             "0 = off. Squeezing in dB is about 8.69*r")
+    parser.add_argument("--trace_penalty", type=float, default=0.0,
+                        help="Weight lambda of a loss term lambda*mean(1 - trace) that keeps the "
+                             "state inside the Fock cutoff. 0 = off")
+
     return vars(parser.parse_args())
 
 
@@ -238,11 +246,16 @@ def build_steps(config, params, readout_layer, optimizer, loss_fn):
     if readout_layer is not None:
         trainable_vars += readout_layer.trainable_variables
 
+    def squeeze_r(w):
+        """Squeezing magnitude from a raw weight, softly limited when --s_max > 0."""
+        s_max = config.get("s_max", 0.0)
+        return s_max * tf.tanh(w / s_max) if s_max > 0 else w
+
     def apply_encoding(x_batch, layer):
         """Displacement then squeezing; features are [eta, pt, phi]."""
         d_r = params["enc_d_pt"][layer] * x_batch[:, :, 1]
         d_phi = params["enc_d_eta"][layer] * x_batch[:, :, 0]
-        s_r = tf.broadcast_to(params["enc_s_mag"][layer], [batch_size, n_wires])
+        s_r = tf.broadcast_to(squeeze_r(params["enc_s_mag"][layer]), [batch_size, n_wires])
         s_phi = params["enc_s_phi"][layer] * x_batch[:, :, 2]
 
         for wire in range(n_wires):
@@ -260,14 +273,15 @@ def build_steps(config, params, readout_layer, optimizer, loss_fn):
                     Rgate(params["var_r_angle"][layer, i]) | q[i]
             elif gate == "s":
                 for i in range(n_wires):
-                    Sgate(params["var_s_mag"][layer, i], params["var_s_phi"][layer, i]) | q[i]
+                    Sgate(squeeze_r(params["var_s_mag"][layer, i]), params["var_s_phi"][layer, i]) | q[i]
             elif gate == "d":
                 for i in range(n_wires):
                     Dgate(params["var_d_mag"][layer, i], params["var_d_phi"][layer, i]) | q[i]
             else:
                 raise ValueError(f"Unsupported variational gate: '{gate}'")
 
-    def forward(x_batch):
+    def run_circuit(x_batch):
+        """Returns (logits, trace of each state in the batch)."""
         with timed("build program"):
             prog = sf.Program(n_wires)
             with prog.context as q:
@@ -282,21 +296,27 @@ def build_steps(config, params, readout_layer, optimizer, loss_fn):
         with timed("simulate (total)"):
             state = eng.run(prog).state
         with timed("trace check"):
-            tf.print("min trace:", tf.reduce_min(tf.math.real(state.trace())))
+            trace = tf.math.real(state.trace())
+            tf.print("min trace:", tf.reduce_min(trace), "mean trace:", tf.reduce_mean(trace))
 
         with timed("readout"):
             n_read = 1 if config["readout"] == "single" else n_wires
             features = x_expectations(state.ket(), n_wires)[:, :n_read]
         if config["readout"] == "single":
-            return features
-        return readout_layer(features)
+            return features, trace
+        return readout_layer(features), trace
+
+    def forward(x_batch):
+        return run_circuit(x_batch)[0]
 
     def train_step(x_batch, y_batch):
         with tf.GradientTape() as tape:
             with timed("forward (total)"):
-                loss = loss_fn(y_batch, forward(x_batch))
+                logits, trace = run_circuit(x_batch)
+                loss = loss_fn(y_batch, logits)  # reported loss: no penalty term
+                total = loss + config.get("trace_penalty", 0.0) * tf.reduce_mean(1.0 - trace)
         with timed("gradient (backward)"):
-            gradients = tape.gradient(loss, trainable_vars)
+            gradients = tape.gradient(total, trainable_vars)
         with timed("optimizer step"):
             optimizer.apply_gradients(zip(gradients, trainable_vars))
         return loss
