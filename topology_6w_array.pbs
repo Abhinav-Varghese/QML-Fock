@@ -1,0 +1,59 @@
+#!/bin/bash
+#PBS -N topo_6w
+#PBS -l walltime=24:00:00
+#PBS -l select=1:ncpus=8:mem=256gb
+#PBS -j oe
+#PBS -J 0-11
+
+# Submit from the project folder:
+#   qsub topology_6w_array.pbs                         # 12 jobs: 4 topologies x 3 seeds
+#   qsub -v SMOKE=1 -J 0-0 -l walltime=04:00:00 topology_6w_array.pbs   # one 1-epoch timing job (ring, seed 1)
+# Cutoff can be changed with: qsub -v CUTOFF=6 topology_6w_array.pbs
+
+# 1. Options (space-separated). Job index runs over topology x seed.
+TOPOLOGIES=("ring" "ladder" "all-to-all" "interferometer")
+SEEDS=(1 2 3)
+CUTOFF=${CUTOFF:-8}      # 8^6 = 262,144 amplitudes per jet, 64x the 4-wire case
+
+idx=$PBS_ARRAY_INDEX
+nT=${#TOPOLOGIES[@]}
+T=${TOPOLOGIES[$(( idx % nT ))]}
+idx=$(( idx / nT ))
+S=${SEEDS[$(( idx % ${#SEEDS[@]} ))]}
+
+EPOCHS=30
+SAMPLES="--train_samples 1000 --val_samples 400 --test_samples 400"
+if [ "${SMOKE:-0}" = "1" ]; then
+    EPOCHS=1
+    SAMPLES="--train_samples 64 --val_samples 64 --test_samples 64"
+fi
+
+# 2. Environment & execution
+eval $($LMOD_CMD bash load Python/3.11.5-GCCcore-13.2.0)
+cd $PBS_O_WORKDIR
+export TF_CPP_MIN_LOG_LEVEL=3
+export OMP_NUM_THREADS=8
+export TF_NUM_INTRAOP_THREADS=8
+export TF_NUM_INTEROP_THREADS=2
+
+echo "Job $PBS_ARRAY_INDEX -> topology=$T, seed=$S, cutoff=$CUTOFF, epochs=$EPOCHS"
+
+/rds/general/user/av523/home/venvs/quantum/bin/python fockBackend/q_circuit.py \
+    --dataset_path /rds/general/user/av523/home/projects/myproject/data/QMLoutputs/TTBar_+ZJetsToNuNU_flat_merged.h5 \
+    --n_wires 6 \
+    --num_layers 1 \
+    --circ_seq bdrs \
+    --topology $T \
+    --readout all \
+    --cutoff_dim $CUTOFF \
+    --lr 0.03 \
+    --trace_penalty 1.0 \
+    --seed $S \
+    $SAMPLES \
+    --d_mult 1.0 \
+    --s_mult 1.0 \
+    --epochs $EPOCHS \
+    --batch_size 64 \
+    --patience $EPOCHS \
+    --min_delta 0.0001 \
+    --save_dir runs/topo6w_${T}_s${S}
