@@ -1,0 +1,29 @@
+{
+    "run_id": "w6_l1_bdrs_interferometer_all",
+    "roc_auc": 0.8572,
+    "accuracy": 0.7575,
+    "bg_rejection_at_50pct_eff": 10.0,
+    "config": {
+        "n_wires": 6,
+        "num_layers": 1,
+        "circ_seq": "bdrs",
+        "topology": "interferometer",
+        "readout": "all",
+        "epochs": 30,
+        "batch_size": 64,
+        "lr": 0.03,
+        "cutoff_dim": 8,
+        "seed": 3,
+        "save_dir": "runs/topo6w_interferometer_s3",
+        "patience": 30,
+        "min_delta": 0.0001,
+        "dataset_path": "/rds/general/user/av523/home/projects/myproject/data/QMLoutputs/TTBar_+ZJetsToNuNU_flat_merged.h5",
+        "train_samples": 1000,
+        "val_samples": 400,
+        "test_samples": 400,
+        "d_mult": 1.0,
+        "s_mult": 1.0,
+        "s_max": 0.0,
+        "trace_penalty": 1.0
+    }
+}

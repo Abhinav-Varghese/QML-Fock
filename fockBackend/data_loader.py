@@ -13,7 +13,7 @@ class TTBarZJetsData:
     - Clips |eta| and |phi| to [-1, 1] and scales features for Qumode encoding.
     """
 
-    N_CONSTITUENTS = 8
+    N_CONSTITUENTS = 6
 
     def __init__(self, cfg):
         self.cfg = cfg

@@ -23,6 +23,8 @@ tf.get_logger().setLevel("ERROR")
 # ==============================================================================
 
 TIMES = defaultdict(float)
+# Trace of the states simulated since the last epoch summary (min over jets, sum and count for the mean)
+TRACE = {"min": 1.0, "sum": 0.0, "n": 0}
 
 
 @contextmanager
@@ -86,7 +88,7 @@ def parse_terminal_args():
                         help="Number of qumodes/particles per event")
     parser.add_argument("--num_layers", type=int, default=3,
                         help="Number of data re-uploading layers")
-    parser.add_argument("--circ_seq", type=str, default="br",
+    parser.add_argument("--circ_seq", type=str, default="bdrs",
                         help="Variational gate sequence (e.g., 'br', 'bsr', 'dbr')")
     parser.add_argument("--topology", type=str, default="ladder",
                         choices=["ladder", "ring", "all-to-all", "interferometer"],
@@ -297,7 +299,11 @@ def build_steps(config, params, readout_layer, optimizer, loss_fn):
             state = eng.run(prog).state
         with timed("trace check"):
             trace = tf.math.real(state.trace())
-            tf.print("min trace:", tf.reduce_min(trace), "mean trace:", tf.reduce_mean(trace))
+            TRACE["min"] = min(TRACE["min"], float(tf.reduce_min(trace)))
+            TRACE["sum"] += float(tf.reduce_sum(trace))
+            TRACE["n"] += int(trace.shape[0])
+            if config.get("trace_each_batch", False):
+                tf.print("min trace:", tf.reduce_min(trace), "mean trace:", tf.reduce_mean(trace))
 
         with timed("readout"):
             n_read = 1 if config["readout"] == "single" else n_wires
@@ -410,11 +416,11 @@ def main():
     config = parse_terminal_args()
     np.random.seed(config["seed"])
     tf.random.set_seed(config["seed"])
+    run_start = time.time()
     print(f"--- Starting HPC Run with Config: {json.dumps(config)} ---", flush=True)
 
     with timed("load data"):
         (x_train, y_train), (x_val, y_val), (x_test, y_test) = load_dataset(config)
-    report_times("setup")
     train_ds = (
         tf.data.Dataset.from_tensor_slices((x_train, y_train))
         .shuffle(buffer_size=len(x_train), seed=config["seed"])
@@ -433,16 +439,15 @@ def main():
 
     for epoch in range(1, config["epochs"] + 1):
         t0 = time.time()
+        TRACE.update(min=1.0, sum=0.0, n=0)
         batch_losses = []
         for step, (x, y) in enumerate(train_ds, start=1):
             with timed("train step (total)"):
                 batch_losses.append(float(train_step(x, y)))
-            report_times(f"epoch {epoch}, train batch {step}")
         train_loss = float(np.mean(batch_losses))
 
         with timed("validation (total)"):
             val_logits = predict_logits(x_val, config["batch_size"], infer_batch)
-        report_times(f"epoch {epoch}, validation")
         val_loss = float(loss_fn(y_val, val_logits))
         val_auc = float(roc_auc_score(y_val.ravel(), tf.sigmoid(val_logits).numpy().ravel()))
 
@@ -451,7 +456,8 @@ def main():
         history["val_auc"].append(val_auc)
         print(
             f"Epoch {epoch:02d}/{config['epochs']:02d} [{time.time() - t0:.1f}s] | "
-            f"Train Loss: {train_loss:.4f} | Val Loss: {val_loss:.4f} | Val AUC: {val_auc:.4f}",
+            f"Train Loss: {train_loss:.4f} | Val Loss: {val_loss:.4f} | Val AUC: {val_auc:.4f} | "
+            f"Trace min: {TRACE['min']:.4f} mean: {TRACE['sum'] / max(TRACE['n'], 1):.4f}",
             flush=True,
         )
 
@@ -478,7 +484,8 @@ def main():
 
     with timed("test evaluation (total)"):
         evaluate_and_save_results(x_test, y_test, history, config, params, readout_layer, infer_batch)
-    report_times("test evaluation")
+    print(f"Total wall time: {time.time() - run_start:.0f} s", flush=True)
+    report_times("whole run (summed over all batches and epochs)")
 
 
 if __name__ == "__main__":
