@@ -1,17 +1,18 @@
 #!/bin/bash
-#PBS -N topo_6w
-#PBS -l walltime=24:00:00
-#PBS -l select=1:ncpus=8:mem=256gb
+#PBS -N topo_6w100
+#PBS -l walltime=16:00:00
+#PBS -l select=1:ncpus=8:mem=32gb
 #PBS -j oe
-#PBS -J 0-11
+#PBS -J 0-23
 
 # Submit from the project folder:
-#   qsub topology_6w_array.pbs                         # 12 jobs: 4 topologies x 3 seeds
-#   qsub -v SMOKE=1 -J 0-0 -l walltime=04:00:00 topology_6w_array.pbs   # one 1-epoch timing job (ring, seed 1)
+#   qsub topology_6w_array.pbs                         # 24 jobs: 4 topologies x 2 readouts x 3 seeds
+#   qsub -v SMOKE=1 -J 0-1 -l walltime=04:00:00 topology_6w_array.pbs   # two 1-epoch timing jobs (ring: all and single readout, seed 1)
 # Cutoff can be changed with: qsub -v CUTOFF=6 topology_6w_array.pbs
 
 # 1. Options (space-separated). Job index runs over topology x seed.
 TOPOLOGIES=("ring" "ladder" "all-to-all" "interferometer")
+READOUTS=("all" "single")   # all = <x> of every wire + Dense layer; single = <x> of wire 0 only
 SEEDS=(1 2 3)
 CUTOFF=${CUTOFF:-8}      # 8^6 = 262,144 amplitudes per jet, 64x the 4-wire case
 
@@ -19,12 +20,16 @@ idx=$PBS_ARRAY_INDEX
 nT=${#TOPOLOGIES[@]}
 T=${TOPOLOGIES[$(( idx % nT ))]}
 idx=$(( idx / nT ))
+R=${READOUTS[$(( idx % ${#READOUTS[@]} ))]}
+idx=$(( idx / ${#READOUTS[@]} ))
 S=${SEEDS[$(( idx % ${#SEEDS[@]} ))]}
 
-EPOCHS=30
+EPOCHS=${EPOCHS:-100}      # upper limit: early stopping ends a run sooner
+PATIENCE=${PATIENCE:-15}  # epochs without validation-AUC improvement before stopping
 SAMPLES="--train_samples 1000 --val_samples 400 --test_samples 400"
 if [ "${SMOKE:-0}" = "1" ]; then
     EPOCHS=1
+    PATIENCE=1
     SAMPLES="--train_samples 64 --val_samples 64 --test_samples 64"
 fi
 
@@ -36,7 +41,7 @@ export OMP_NUM_THREADS=8
 export TF_NUM_INTRAOP_THREADS=8
 export TF_NUM_INTEROP_THREADS=2
 
-echo "Job $PBS_ARRAY_INDEX -> topology=$T, seed=$S, cutoff=$CUTOFF, epochs=$EPOCHS"
+echo "Job $PBS_ARRAY_INDEX -> topology=$T, readout=$R, seed=$S, cutoff=$CUTOFF, epochs=$EPOCHS, patience=$PATIENCE"
 
 /rds/general/user/av523/home/venvs/quantum/bin/python fockBackend/q_circuit.py \
     --dataset_path /rds/general/user/av523/home/projects/myproject/data/QMLoutputs/TTBar_+ZJetsToNuNU_flat_merged.h5 \
@@ -44,7 +49,7 @@ echo "Job $PBS_ARRAY_INDEX -> topology=$T, seed=$S, cutoff=$CUTOFF, epochs=$EPOC
     --num_layers 1 \
     --circ_seq bdrs \
     --topology $T \
-    --readout all \
+    --readout $R \
     --cutoff_dim $CUTOFF \
     --lr 0.03 \
     --trace_penalty 1.0 \
@@ -54,6 +59,6 @@ echo "Job $PBS_ARRAY_INDEX -> topology=$T, seed=$S, cutoff=$CUTOFF, epochs=$EPOC
     --s_mult 1.0 \
     --epochs $EPOCHS \
     --batch_size 64 \
-    --patience $EPOCHS \
+    --patience $PATIENCE \
     --min_delta 0.0001 \
-    --save_dir runs/topo6w_${T}_s${S}
+    --save_dir runs/topo6w100_${T}_${R}_s${S}
