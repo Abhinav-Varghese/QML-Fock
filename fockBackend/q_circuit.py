@@ -98,7 +98,7 @@ def parse_terminal_args():
                         help="Homodyne readout: wire 0 only ('single') or all wires + Dense ('all')")
 
     # Training & simulator
-    parser.add_argument("--epochs", type=int, default=15)
+    parser.add_argument("--epochs", type=int, default=40)
     parser.add_argument("--batch_size", type=int, default=32)
     parser.add_argument("--lr", type=float, default=0.001, help="Adam learning rate")
     parser.add_argument("--cutoff_dim", type=int, default=4,
