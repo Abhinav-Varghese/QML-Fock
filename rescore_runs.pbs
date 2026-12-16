@@ -1,0 +1,33 @@
+#!/bin/bash
+#PBS -N rescore
+#PBS -l walltime=01:00:00
+#PBS -l select=1:ncpus=8:mem=32gb
+#PBS -j oe
+#PBS -J 0-25
+
+# Re-scores finished runs (one per array task) to write scores_cutoff{N}.csv and
+# score_histogram_cutoff{N}.csv into each run folder, at the cutoff the run was trained with.
+# Run list: rescore_runs.txt (one run folder per line). Set -J to 0-(lines-1).
+# Submit from the repo root: qsub rescore_runs.pbs
+
+eval $($LMOD_CMD bash load Python/3.11.5-GCCcore-13.2.0)
+cd $PBS_O_WORKDIR
+export TF_CPP_MIN_LOG_LEVEL=3
+export OMP_NUM_THREADS=8
+export TF_NUM_INTRAOP_THREADS=8
+export TF_NUM_INTEROP_THREADS=2
+PY=/rds/general/user/av523/home/venvs/quantum/bin/python
+
+RUN=$(sed -n "$((PBS_ARRAY_INDEX + 1))p" rescore_runs.txt)
+read CUTOFF NW < <($PY -c "import json; c=json.load(open('$RUN/summary.json'))['config']; print(c['cutoff_dim'], c['n_wires'])")
+# Runs before 2026-12-09 (all the 3- and 4-mode ones) used an 8-constituent jet cut; the 6-mode runs use 6.
+# reeval_cutoffs.py only saves scores if the test AUC matches summary.json, so try the other cut if not.
+if [ "$NW" -ge 6 ]; then CUTS="6 8"; else CUTS="8 6"; fi
+echo "Task $PBS_ARRAY_INDEX -> $RUN, cutoff=$CUTOFF, wires=$NW"
+for NC in $CUTS; do
+    $PY fockBackend/reeval_cutoffs.py "$RUN" --cutoffs "$CUTOFF" --n_constituents "$NC" --save_scores \
+        2>&1 | grep -E "RESULT|WARNING cutoff|Error"
+    if [ -f "$RUN/scores_cutoff$CUTOFF.csv" ]; then echo "OK: scores saved (n_constituents=$NC)"; exit 0; fi
+done
+echo "FAILED: no constituent cut reproduced summary.json for $RUN"
+exit 1

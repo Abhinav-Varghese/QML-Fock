@@ -89,7 +89,8 @@ def parse_terminal_args():
     parser.add_argument("--num_layers", type=int, default=3,
                         help="Number of data re-uploading layers")
     parser.add_argument("--circ_seq", type=str, default="bdrs",
-                        help="Variational gate sequence (e.g., 'br', 'bsr', 'dbr')")
+                        help="Variational gate sequence (e.g., 'br', 'bsr', 'dbr'). "
+                             "'b' = trainable beamsplitters, 'e' = fixed 50:50 beamsplitters")
     parser.add_argument("--topology", type=str, default="ladder",
                         choices=["ladder", "ring", "all-to-all", "interferometer"],
                         help="Beamsplitter entanglement topology")
@@ -270,6 +271,10 @@ def build_steps(config, params, readout_layer, optimizer, loss_fn):
                 for idx, (w1, w2) in enumerate(bs_pairs):
                     BSgate(params["var_b_theta"][layer, idx],
                            params["var_b_phi"][layer, idx]) | (q[w1], q[w2])
+            elif gate == "e":
+                # Fixed 50:50 (maximally entangling) beamsplitter, no trainable weights
+                for w1, w2 in bs_pairs:
+                    BSgate(np.pi / 4, 0.0) | (q[w1], q[w2])
             elif gate == "r":
                 for i in range(n_wires):
                     Rgate(params["var_r_angle"][layer, i]) | q[i]
@@ -354,8 +359,37 @@ def write_csv(path, header, rows):
         writer.writerows(rows)
 
 
-def evaluate_and_save_results(x_test, y_test, history, config, params, readout_layer, infer_batch):
-    """Computes test metrics and saves weights, summary, history and ROC points."""
+def save_score_files(run_dir, split_outputs, suffix=""):
+    """Writes per-jet scores and a binned test histogram for signal vs background plots.
+
+    split_outputs: list of (split name, labels, logits). The train split, when given,
+    lets test and train be overlaid (overtraining check). Label 1 = signal, 0 = background.
+    Writes scores{suffix}.csv and score_histogram{suffix}.csv (from the 'test' split).
+    """
+    score_rows = []
+    for split, y_split, split_logits in split_outputs:
+        split_probs = tf.sigmoid(split_logits).numpy().ravel()
+        score_rows += [[split, int(label), float(logit), float(prob)]
+                       for label, logit, prob in zip(np.ravel(y_split), np.ravel(split_logits), split_probs)]
+    write_csv(os.path.join(run_dir, f"scores{suffix}.csv"), ["split", "label", "logit", "prob"], score_rows)
+
+    y_test, test_logits = next((y, l) for split, y, l in split_outputs if split == "test")
+    probs = tf.sigmoid(test_logits).numpy().ravel()
+    y_true = np.ravel(y_test)
+    edges = np.linspace(0.0, 1.0, 51)
+    n_sig, _ = np.histogram(probs[y_true == 1], bins=edges)
+    n_bkg, _ = np.histogram(probs[y_true == 0], bins=edges)
+    width = edges[1] - edges[0]
+    write_csv(
+        os.path.join(run_dir, f"score_histogram{suffix}.csv"),
+        ["bin_low", "bin_high", "n_signal", "n_background", "density_signal", "density_background"],
+        zip(edges[:-1], edges[1:], n_sig, n_bkg,
+            n_sig / max(n_sig.sum(), 1) / width, n_bkg / max(n_bkg.sum(), 1) / width),
+    )
+
+
+def evaluate_and_save_results(x_test, y_test, x_train, y_train, history, config, params, readout_layer, infer_batch):
+    """Computes test metrics and saves weights, summary, history, ROC points and per-jet scores."""
     run_id = (
         f"w{config['n_wires']}_l{config['num_layers']}_"
         f"{config['circ_seq']}_{config['topology']}_{config['readout']}"
@@ -398,6 +432,9 @@ def evaluate_and_save_results(x_test, y_test, history, config, params, readout_l
         ["fpr", "tpr", "threshold"],
         zip(fpr, tpr, thresholds),
     )
+
+    train_logits = predict_logits(x_train, config["batch_size"], infer_batch)
+    save_score_files(run_dir, [("test", y_test, logits), ("train", y_train, train_logits)])
 
     print("\n==================================================")
     print(f"FINAL EVALUATION [{run_id}]")
@@ -483,7 +520,7 @@ def main():
             readout_layer.set_weights(best_dense)
 
     with timed("test evaluation (total)"):
-        evaluate_and_save_results(x_test, y_test, history, config, params, readout_layer, infer_batch)
+        evaluate_and_save_results(x_test, y_test, x_train, y_train, history, config, params, readout_layer, infer_batch)
     print(f"Total wall time: {time.time() - run_start:.0f} s", flush=True)
     report_times("whole run (summed over all batches and epochs)")
 
