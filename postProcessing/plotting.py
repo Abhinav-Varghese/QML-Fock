@@ -1,8 +1,11 @@
 import json
 import os
+import re
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from scipy.stats import ks_2samp
+from sklearn.metrics import roc_auc_score
 
 
 def plot_selected_runs(save_dir, runs, output_dir=None, save_individual=True):
@@ -184,6 +187,130 @@ def plot_selected_runs(save_dir, runs, output_dir=None, save_individual=True):
     print(f"Plotted {len(runs_data)} runs. Figures saved to: {output_dir}/")
 
 
+SIGNAL_COLOR = "#257de0"
+BACKGROUND_COLOR = "#f47230"
+
+
+def find_score_files(base_dirs=("results", "runs")):
+    """Returns sorted paths of every scores*.csv (written by save_score_files) under base_dirs."""
+    found = []
+    for base in base_dirs:
+        for root, _, files in os.walk(base):
+            found += [os.path.join(root, f) for f in files if re.fullmatch(r"scores(_cutoff\d+)?\.csv", f)]
+    return sorted(found)
+
+
+def _score_label(scores_path):
+    """Readable name for a scores file, e.g. 'topo6w100_ring_all_s1 / w6_l1_bdrs_ring_all (cutoff 8)'."""
+    run_dir = os.path.dirname(scores_path)
+    parent = os.path.basename(os.path.dirname(run_dir))
+    name = os.path.basename(run_dir) if parent in ("results", "runs", "") else f"{parent} / {os.path.basename(run_dir)}"
+    m = re.search(r"cutoff(\d+)", os.path.basename(scores_path))
+    return name + (f" (cutoff {m.group(1)})" if m else "")
+
+
+def _plot_split_distributions(ax, df, column, edges, show_train=True):
+    """Signal vs background histograms of one score column: test as filled steps, train as dots."""
+    test = df[df["split"] == "test"]
+    train = df[df["split"] == "train"]
+    centers = 0.5 * (edges[1:] + edges[:-1])
+    width = edges[1] - edges[0]
+    for lab, name, color in ((1, "Signal", SIGNAL_COLOR), (0, "Background", BACKGROUND_COLOR)):
+        vals = test.loc[test["label"] == lab, column].to_numpy()
+        ax.hist(vals, bins=edges, density=True, histtype="stepfilled", color=color, alpha=0.25)
+        ax.hist(vals, bins=edges, density=True, histtype="step", color=color, lw=2, label=f"{name} (test)")
+        if show_train and len(train):
+            tv = train.loc[train["label"] == lab, column].to_numpy()
+            counts, _ = np.histogram(tv, bins=edges)
+            norm = max(counts.sum(), 1) * width
+            ks_p = ks_2samp(vals, tv).pvalue if len(vals) and len(tv) else np.nan
+            ax.errorbar(centers, counts / norm, yerr=np.sqrt(counts) / norm, fmt="o", ms=4,
+                        color=color, elinewidth=1, label=f"{name} (train), KS p = {ks_p:.2f}")
+
+
+def plot_score_distributions(scores_path, label=None, output_path=None, n_bins=25):
+    """
+    Signal vs background score plots for one scores*.csv (columns split, label, logit, prob).
+
+    Left: sigmoid output; right: raw logit (spreads out scores bunched near 0 or 1).
+    Test jets are filled histograms; train jets, when present, are dots with Poisson errors
+    and a KS-test p-value per class (a small p-value hints at overtraining).
+    Saves score_distribution{suffix}.png next to the CSV unless output_path is given.
+    """
+    df = pd.read_csv(scores_path)
+    label = label or _score_label(scores_path)
+    test = df[df["split"] == "test"]
+    auc = roc_auc_score(test["label"], test["prob"]) if test["label"].nunique() == 2 else np.nan
+
+    fig, (ax_p, ax_l) = plt.subplots(1, 2, figsize=(13, 5))
+    _plot_split_distributions(ax_p, df, "prob", np.linspace(0, 1, n_bins + 1))
+    ax_p.set_xlim(0, 1)
+    ax_p.set_xlabel("Classifier output (sigmoid probability)", fontsize=11)
+    ax_p.set_title("Score", fontsize=12, fontweight="bold")
+
+    lo, hi = np.percentile(df["logit"], [0.5, 99.5])
+    _plot_split_distributions(ax_l, df, "logit", np.linspace(lo, hi, n_bins + 1))
+    ax_l.axvline(0, color="gray", ls="--", lw=1)
+    ax_l.set_xlabel("Logit", fontsize=11)
+    ax_l.set_title("Logit", fontsize=12, fontweight="bold")
+
+    for ax in (ax_p, ax_l):
+        ax.set_ylabel("Normalised density", fontsize=11)
+        ax.grid(alpha=0.3)
+    ax_p.legend(loc="upper center", fontsize=8.5)
+
+    n_sig, n_bkg = int((test["label"] == 1).sum()), int((test["label"] == 0).sum())
+    fig.suptitle(f"{label}\ntest AUC = {auc:.4f}  |  test jets: {n_sig} signal, {n_bkg} background",
+                 fontsize=12, fontweight="bold")
+    fig.tight_layout()
+    if output_path is None:
+        suffix = os.path.basename(scores_path)[len("scores"):-len(".csv")]
+        output_path = os.path.join(os.path.dirname(scores_path), f"score_distribution{suffix}.png")
+    fig.savefig(output_path, dpi=200, bbox_inches="tight")
+    plt.close(fig)
+    return output_path
+
+
+def plot_all_score_distributions(base_dirs=("results", "runs"), output_dir="results/comparison_plots", n_bins=25):
+    """
+    Makes plot_score_distributions for every run with a scores*.csv, plus one overview grid
+    (test sigmoid output per run) saved as all_runs_score_distributions.png in output_dir.
+    """
+    paths = find_score_files(base_dirs)
+    if not paths:
+        print(f"No scores*.csv found under {base_dirs}")
+        return
+    for path in paths:
+        print(f"  {plot_score_distributions(path, n_bins=n_bins)}")
+
+    os.makedirs(output_dir, exist_ok=True)
+    ncols = 3
+    nrows = int(np.ceil(len(paths) / ncols))
+    fig, axes = plt.subplots(nrows, ncols, figsize=(5 * ncols, 3.6 * nrows), squeeze=False)
+    edges = np.linspace(0, 1, n_bins + 1)
+    for ax, path in zip(axes.flat, paths):
+        df = pd.read_csv(path)
+        test = df[df["split"] == "test"]
+        _plot_split_distributions(ax, df, "prob", edges, show_train=False)
+        auc = roc_auc_score(test["label"], test["prob"]) if test["label"].nunique() == 2 else np.nan
+        ax.set_title(f"{_score_label(path)}\nAUC = {auc:.4f}", fontsize=8.5)
+        ax.set_xlim(0, 1)
+        ax.grid(alpha=0.3)
+    for ax in axes.flat[len(paths):]:
+        ax.set_visible(False)
+    axes[0, 0].legend(fontsize=8)
+    for ax in axes[-1]:
+        ax.set_xlabel("Classifier output")
+    for ax in axes[:, 0]:
+        ax.set_ylabel("Normalised density")
+    fig.tight_layout()
+    fig.suptitle("Signal vs background test scores, all runs", fontsize=14, fontweight="bold", y=1.0, va="bottom")
+    out = os.path.join(output_dir, "all_runs_score_distributions.png")
+    fig.savefig(out, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Plotted {len(paths)} score files. Overview: {out}")
+
+
 if __name__ == "__main__":
     # Map each run folder name to the exact legend label you want displayed
     runs_to_plot = {
@@ -191,3 +318,6 @@ if __name__ == "__main__":
     }
 
     plot_selected_runs(save_dir="results", runs=runs_to_plot)
+
+    # Signal vs background score plots for every run that has scores*.csv
+    plot_all_score_distributions(base_dirs=("results", "runs"))
